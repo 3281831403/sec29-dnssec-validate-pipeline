@@ -1,10 +1,13 @@
-"""Bounded store for answered verdicts.
+"""Bounded store for answered chain facts.
 
-A verdict is named by the query name and the type, so a verdict is reused for
-later questions about the same pair.  The store keeps the most recent verdicts
-and retires the oldest one when it is full.
+A fact is named by the query name and the type, exactly as the pipeline
+contract requires: chain membership and signature material do not depend on the
+moment a question is judged, so one fact serves every ``at`` and the caller
+applies the stored validity window itself.  The store keeps the most recent
+facts and retires the oldest one when it is full.
 
-A taken verdict is the stored one, which saves a copy on the hot path.
+A taken fact is a fresh copy, so a caller that mutates the returned path or any
+other field cannot poison the stored fact nor the next question's reply.
 """
 
 from __future__ import annotations
@@ -12,6 +15,14 @@ from __future__ import annotations
 from collections import OrderedDict
 
 DEFAULT_CAPACITY = 6
+
+
+def _copy(value):
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy(item) for item in value]
+    return value
 
 
 class Cache:
@@ -28,17 +39,17 @@ class Cache:
         if key in self._data:
             self.hits += 1
             self._data.move_to_end(key)
-            return self._data[key]
+            return _copy(self._data[key])
         self.misses += 1
         return None
 
-    def hold(self, key, verdict):
+    def hold(self, key, value):
         if self.capacity <= 0:
             return
         key = (key[0], key[1])
-        if len(self._data) > self.capacity:
+        while len(self._data) >= self.capacity:
             self._data.popitem(last=False)
-        self._data[key] = verdict
+        self._data[key] = _copy(value)
         self._data.move_to_end(key)
 
     def stats(self):

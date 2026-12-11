@@ -2,7 +2,9 @@
 
 ``open_batch`` turns raw lines into the state later calls work against;
 ``validate`` answers one question; ``summary`` and ``summary_text`` expose the
-batch summary.
+batch summary.  A question that fails screening is refused without touching any
+counter, cache or byte of state, so a rejected question leaves the summary and
+the packed table byte-identical.
 """
 
 from __future__ import annotations
@@ -24,12 +26,12 @@ def open_batch(lines, capacity=DEFAULT_CAPACITY, odometer=None):
         "capacity": int(capacity),
         "records": records,
         "index": table,
-        "cache": Cache(DEFAULT_CAPACITY),
+        "cache": Cache(int(capacity)),
         "odometer": odometer,
         "stats": {
             "seen": len(lines),
-            "accepted": len(lines),
-            "rejected": 0,
+            "accepted": len(records),
+            "rejected": len(lines) - len(records),
             "reject_reasons": reasons,
             "records": len(records),
             "queries": 0,
@@ -42,14 +44,17 @@ def open_batch(lines, capacity=DEFAULT_CAPACITY, odometer=None):
 
 def validate(state, spec, odometer=None):
     """Answer one question; a verdict dict."""
-    odometer = state["odometer"]
-    verdict = query_mod.validate(state["index"], state["cache"], spec, odometer)
+    good, _reason = query_mod.screen(spec)
+    if not good:
+        return query_mod.validate(
+            state["index"], state["cache"], spec, Odometer()
+        )
+    verdict = query_mod.validate(
+        state["index"], state["cache"], spec, state["odometer"]
+    )
     stats = state["stats"]
     stats["queries"] += 1
-    if verdict["status"] in ("secure", "denied"):
-        stats[verdict["status"]] += 1
-    elif verdict["status"] == "bogus":
-        stats["bogus"] += 1
+    stats[verdict["status"]] += 1
     return verdict
 
 
